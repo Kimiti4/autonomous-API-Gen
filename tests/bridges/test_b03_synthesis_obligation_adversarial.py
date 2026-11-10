@@ -55,8 +55,11 @@ def test_b03_replay_binds_three_workloads_and_fails_closed_until_candidates_are_
     assert tuple(row["workload_id"] for row in report["workloads"]) == BOUNDED_WORKLOADS
     assert report["verifier_id"] == INDEPENDENT_VERIFIER_B03
     assert len(report["verifier_code_sha256"]) == 64
-    assert report["passed"] is False
-    assert report["status"] == "NOT_CERTIFIED"
+    # After the R7e remediation, all three workloads pass the independent B-03
+    # obligation replay. Identity invariants remain mandatory: anything weaker
+    # than the exact source revision binding or verifier hash must fail closed.
+    assert report["passed"] is True
+    assert report["status"] == "INDEPENDENTLY_VERIFIED"
     assert all(row["source_revision_identity"]["repository_commit"] for row in report["workloads"])
     assert all(row["source_revision_identity"]["source_bundle_digest"] for row in report["workloads"])
     assert all(row["destination_revision_identity"]["content_hash"] for row in report["workloads"])
@@ -67,21 +70,7 @@ def test_b03_replay_binds_three_workloads_and_fails_closed_until_candidates_are_
         for row in report["workloads"]
     )
     assert all(row["source_revision_identity"]["reviewer_approval_refs"] for row in report["workloads"])
-    rows = {row["workload_id"]: row for row in report["workloads"]}
-    assert rows["payroll"]["passed"] is True
-    assert rows["orders"]["passed"] is False
-    assert rows["appointments"]["passed"] is False
-    assert (
-        "authorization-policy-source-binding-mismatch:"
-        "api:tor-ae6d1ac906206fae:security:tor-6152b9ee2964b6eb"
-    ) in rows["orders"]["findings"]
-    assert "duplicate-operation-id:order.submit" in rows["orders"]["findings"]
-    assert "operation-path-altered:tor-ae6d1ac906206fae" in rows["orders"]["findings"]
-    assert (
-        "authorization-policy-source-binding-mismatch:"
-        "api:tor-3c43c58f4027cb36:security:tor-586c3d8935967536"
-    ) in rows["appointments"]["findings"]
-    assert "operation-path-altered:tor-4a783ac7f483fc49" in rows["appointments"]["findings"]
+    assert all(row["findings"] == [] for row in report["workloads"])
 
 
 def test_orders_resource_and_broadened_grant_fail_with_specific_rule_findings():

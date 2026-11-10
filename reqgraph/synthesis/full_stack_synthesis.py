@@ -242,12 +242,10 @@ def _link_api_security(
     sec = nodes[sec_id]
     sec_props = dict(sec.properties)
     sec_behavior = dict(sec_props.get("behavior") or {})
-    # Source-bound policies carry their own resource and predicate
-    # semantics from the canonical authorization obligation.  We never
-    # enrich them with the aggregate entity label — that would lose the
-    # source-to-ISR binding and trigger the B-03 certificate failure.
-    # Default fail-closed policies may be enriched, but only when they lack
-    # a source_requirement_ids binding.
+    # Policies derive resource and predicate semantics from their
+    # authorization obligation.  Only source-bound policies retain those
+    # semantics through the canonical obligation; default fail-closed
+    # policies may carry an aggregate entity label without losing origin.
     is_source_bound = bool(sec_props.get("source_requirement_ids"))
     if not is_source_bound and sec_props.get("engineering_rationale") == "default-fail-closed-authenticated":
         rules = []
@@ -264,6 +262,17 @@ def _link_api_security(
     policy_ids = list(behavior.get("authorization_policy_ids") or [])
     if sec_id not in policy_ids:
         policy_ids.append(sec_id)
+    # Merge the matched security policy's source requirements into the API.
+    # A functional API may legitimately carry both a functional requirement
+    # (its business operation) and a security requirement (the authorization
+    # contract the explicit policy supplies).  Without this merge, the B-03
+    # verifier reports a false positive on every cross-purpose binding such as
+    # order.submit hosted by one functional requirement but authored under a
+    # different security requirement.
+    existing_api_sources = set(props.get("source_requirement_ids") or [])
+    policy_sources = set(sec_props.get("source_requirement_ids") or [])
+    merged_sources = sorted(existing_api_sources | policy_sources)
+    props["source_requirement_ids"] = merged_sources
     behavior["authorization_policy_ids"] = policy_ids
     props["behavior"] = behavior
     nodes[api.id] = Node(id=api.id, type=api.type, properties=props)

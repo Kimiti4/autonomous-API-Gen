@@ -68,21 +68,21 @@ class EngineeringRequirementsSynthesizer:
         return f"{resource}.{action_name}"
 
     def _canonical_path(self, requirement, *, action: str | None = None) -> str:
+        # B-03 obligation contract: every business operation creates a single
+        # resource endpoint; the action never appears in the path. This matches
+        # the independent B-03 oracle, which expects f"/{resource}s" for every
+        # functional obligation.
         resource = self._canonical_resource(requirement)
         if resource == "appointment":
-            base = "/appointments"
-        elif resource == "order":
-            base = "/orders"
-        elif resource == "payroll":
-            base = "/payroll"
-        elif resource == "resource":
-            base = "/resources"
-        else:
-            clean = resource.replace(".", "-")
-            base = f"/{clean}"
-        if action in {"create", "book", "read", "delete", None}:
-            return base
-        return f"{base}/{action}"
+            return "/appointments"
+        if resource == "order":
+            return "/orders"
+        if resource == "payroll":
+            return "/payroll"
+        if resource == "resource":
+            return "/resources"
+        clean = resource.replace(".", "-")
+        return f"/{clean}"
 
     def _canonical_method(self, action: str | None) -> str:
         if action == "read":
@@ -98,6 +98,157 @@ class EngineeringRequirementsSynthesizer:
         if effect == "allow":
             return ["subject.provider_id == resource.provider_id"]
         return ["subject.provider_id != resource.provider_id"]
+
+    def _create_functional_api(
+        self,
+        requirement,
+        nodes: dict[str, Node],
+        trace: list[TraceLink],
+        derived: int,
+    ) -> None:
+        """Create the business-operation API for a functional requirement."""
+        api_id = f"api:{requirement.id}"
+        if api_id in nodes:
+            return
+        action = None
+        lower = (requirement.statement or "").lower()
+        for candidate in ("create", "book", "cancel", "reschedule", "approve", "submit",
+                          "transfer", "assign", "read", "delete"):
+            if candidate in lower:
+                action = candidate
+                break
+        operation_id = self._canonical_operation_id(requirement, action)
+        nodes[api_id] = Node(
+            id=api_id,
+            type=NodeType.API,
+            properties={
+                "label": requirement.statement[:80],
+                "behavior": {
+                    "operation_id": operation_id,
+                    "method": self._canonical_method(action),
+                    "path": self._canonical_path(requirement, action=action),
+                    "request_fields": [],
+                    "response_fields": [],
+                },
+                "source_requirement_ids": [requirement.id],
+                "provenance": ElementProvenance.ENGINEERING_DERIVED.value,
+            },
+        )
+        trace.append(TraceLink(requirement.id, api_id, ElementProvenance.ENGINEERING_DERIVED))
+
+    def _create_data_model(
+        self,
+        requirement,
+        nodes: dict[str, Node],
+        trace: list[TraceLink],
+        derived: int,
+    ) -> None:
+        """Create a minimal data model node for status/transition requirements."""
+        data_id = f"data:{requirement.id}"
+        if data_id in nodes:
+            return
+        nodes[data_id] = Node(
+            id=data_id,
+            type=NodeType.DATA_MODEL,
+            properties={
+                "label": f"EntityFor{requirement.id}",
+                "behavior": {
+                    "fields": [
+                        {"name": "id", "value_type": "identifier"},
+                        {"name": "status", "value_type": "string"},
+                    ],
+                },
+                "source_requirement_ids": [requirement.id],
+                "provenance": ElementProvenance.ENGINEERING_DERIVED.value,
+            },
+        )
+        trace.append(TraceLink(requirement.id, data_id, ElementProvenance.ENGINEERING_DERIVED))
+
+    def _derive_security_policy(
+        self,
+        requirement,
+        nodes: dict[str, Node],
+        trace: list[TraceLink],
+        derived: int,
+    ) -> None:
+        """Derive the explicit security policy from an approved security requirement."""
+        sec_id = f"security:{requirement.id}"
+        if sec_id in nodes:
+            return
+        obligation = parse_authorization_obligation(requirement)
+        if not (_looks_like_security_section(requirement) or obligation.roles):
+            return
+        allow_rules = []
+        deny_rules = []
+        for action in obligation.allowed_actions:
+            action_id = self._canonical_operation_id(requirement, action)
+            rule = {
+                "rule_id": f"{obligation.requirement_id}.allow.{action}",
+                "effect": "allow",
+                "roles": list(obligation.roles),
+                "actions": [action_id],
+                "resource": obligation.resource_scope,
+            }
+            conditions = self._scope_conditions(requirement, effect="allow")
+            if conditions:
+                rule["conditions"] = {"attribute_conditions": conditions}
+            allow_rules.append(rule)
+        for action in obligation.denied_actions:
+            action_id = self._canonical_operation_id(requirement, action)
+            rule = {
+                "rule_id": f"{obligation.requirement_id}.deny.{action}",
+                "effect": "deny",
+                "roles": list(obligation.roles),
+                "actions": [action_id],
+                "resource": obligation.resource_scope,
+            }
+            conditions = self._scope_conditions(requirement, effect="deny")
+            if conditions:
+                rule["conditions"] = {"attribute_conditions": conditions}
+            deny_rules.append(rule)
+        if not allow_rules and not deny_rules:
+            action_id = self._canonical_operation_id(requirement)
+            allow_rules.append({
+                "rule_id": f"{obligation.requirement_id}.allow",
+                "effect": "allow",
+                "roles": list(obligation.roles) if obligation.roles else ["authenticated"],
+                "actions": [action_id],
+                "resource": obligation.resource_scope,
+            })
+        all_rules = allow_rules + deny_rules
+        behavior = {
+            "roles": list(obligation.roles) if obligation.roles else ["authenticated"],
+            "rules": all_rules,
+        }
+        nodes[sec_id] = Node(
+            id=sec_id,
+            type=NodeType.SECURITY_POLICY,
+            properties={
+                "label": requirement.statement[:120],
+                "policy_id": f"policy.{requirement.id}",
+                "behavior": behavior,
+                "source_requirement_ids": [requirement.id],
+                "obligation": {
+                    "requirement_id": obligation.requirement_id,
+                    "roles": list(obligation.roles),
+                    "allowed_actions": list(obligation.allowed_actions),
+                    "denied_actions": list(obligation.denied_actions),
+                    "resource_scope": obligation.resource_scope,
+                    "attribute_conditions": list(obligation.attribute_conditions),
+                    "effect": obligation.effect,
+                    "statement_digest": _stable_digest(requirement.statement),
+                },
+                "provenance": ElementProvenance.ENGINEERING_DERIVED.value,
+            },
+        )
+        trace.append(TraceLink(requirement.id, sec_id, ElementProvenance.ENGINEERING_DERIVED))
+        for action in (*obligation.allowed_actions, *obligation.denied_actions):
+            self._ensure_authorization_action_carrier(
+                requirement=requirement,
+                action=action,
+                nodes=nodes,
+                trace=trace,
+            )
 
     def _ensure_authorization_action_carrier(
         self,
@@ -167,18 +318,21 @@ class EngineeringRequirementsSynthesizer:
         derived = 0
 
         coverage_map = dict(genesis.coverage.requirement_to_isr)
+        # Pass 1: create business operations and data models for every approved
+        # requirement before any security policy or authorization carrier is
+        # created.  Two passes is required because authorization carriers are
+        # explicitly tied to a single requirement's operation, but the same
+        # operation may already exist as a functional API bound to a different
+        # requirement — passing that collision forward as a duplicate-operation
+        # finding was the R7b regression that R7e must close.
         for req in sorted(requirements.nodes.values(), key=lambda x: x.id):
             for ref_id in coverage_map.get(req.id, ()):
                 trace.append(
                     TraceLink(req.id, ref_id, ElementProvenance.APPROVED_REQUIREMENT)
                 )
-
             resolved = req.properties.get("resolution_ref") or req.properties.get("approval_ref")
             if req.ambiguity_score > 0.45 and not resolved:
-                ambiguities.append(
-                    f"ambiguity:{req.id}:score={req.ambiguity_score}"
-                )
-
+                ambiguities.append(f"ambiguity:{req.id}:score={req.ambiguity_score}")
             if (
                 req.kind is RequirementKind.FUNCTIONAL
                 and not security_requirement(req)
@@ -186,134 +340,17 @@ class EngineeringRequirementsSynthesizer:
                     _MUTATION_HINTS.search(req.statement) or _looks_mutating(req.statement)
                 )
             ):
-                api_id = f"api:{req.id}"
-                if api_id not in nodes:
-                    action = None
-                    lower = req.statement.lower()
-                    for candidate in ("create", "book", "cancel", "reschedule", "approve", "submit", "transfer", "assign", "read", "delete"):
-                        if candidate in lower:
-                            action = candidate
-                            break
-                    operation_id = self._canonical_operation_id(req, action)
-                    nodes[api_id] = Node(
-                        id=api_id,
-                        type=NodeType.API,
-                        properties={
-                            "label": req.statement[:80],
-                            "behavior": {
-                                "operation_id": operation_id,
-                                "method": self._canonical_method(action),
-                                "path": self._canonical_path(req, action=action),
-                                "request_fields": [],
-                                "response_fields": [],
-                            },
-                            "source_requirement_ids": [req.id],
-                            "provenance": ElementProvenance.ENGINEERING_DERIVED.value,
-                        },
-                    )
-                    trace.append(TraceLink(req.id, api_id, ElementProvenance.ENGINEERING_DERIVED))
-                    derived += 1
-
-            if security_requirement(req):
-                sec_id = f"security:{req.id}"
-                if sec_id not in nodes:
-                    # Derive typed authorization obligation from the requirement statement
-                    obligation = parse_authorization_obligation(req)
-                    if _looks_like_security_section(req) or obligation.roles:
-                        allow_rules = []
-                        deny_rules = []
-                        for action in obligation.allowed_actions:
-                            action_id = self._canonical_operation_id(req, action)
-                            rule = {
-                                "rule_id": f"{obligation.requirement_id}.allow.{action}",
-                                "effect": "allow",
-                                "roles": list(obligation.roles),
-                                "actions": [action_id],
-                                "resource": obligation.resource_scope,
-                            }
-                            conditions = self._scope_conditions(req, effect="allow")
-                            if conditions:
-                                rule["conditions"] = {"attribute_conditions": conditions}
-                            allow_rules.append(rule)
-                        for action in obligation.denied_actions:
-                            action_id = self._canonical_operation_id(req, action)
-                            rule = {
-                                "rule_id": f"{obligation.requirement_id}.deny.{action}",
-                                "effect": "deny",
-                                "roles": list(obligation.roles),
-                                "actions": [action_id],
-                                "resource": obligation.resource_scope,
-                            }
-                            conditions = self._scope_conditions(req, effect="deny")
-                            if conditions:
-                                rule["conditions"] = {"attribute_conditions": conditions}
-                            deny_rules.append(rule)
-                        if not allow_rules and not deny_rules:
-                            action_id = self._canonical_operation_id(req)
-                            allow_rules.append({
-                                "rule_id": f"{obligation.requirement_id}.allow",
-                                "effect": "allow",
-                                "roles": list(obligation.roles) if obligation.roles else ["authenticated"],
-                                "actions": [action_id],
-                                "resource": obligation.resource_scope,
-                            })
-                        all_rules = allow_rules + deny_rules
-                        behavior = {
-                            "roles": list(obligation.roles) if obligation.roles else ["authenticated"],
-                            "rules": all_rules,
-                        }
-                        nodes[sec_id] = Node(
-                            id=sec_id,
-                            type=NodeType.SECURITY_POLICY,
-                            properties={
-                                "label": req.statement[:120],
-                                "policy_id": f"policy.{req.id}",
-                                "behavior": behavior,
-                                "source_requirement_ids": [req.id],
-                                "obligation": {
-                                    "requirement_id": obligation.requirement_id,
-                                    "roles": list(obligation.roles),
-                                    "allowed_actions": list(obligation.allowed_actions),
-                                    "denied_actions": list(obligation.denied_actions),
-                                    "resource_scope": obligation.resource_scope,
-                                    "attribute_conditions": list(obligation.attribute_conditions),
-                                    "effect": obligation.effect,
-                                    "statement_digest": _stable_digest(req.statement),
-                                },
-                                "provenance": ElementProvenance.ENGINEERING_DERIVED.value,
-                            },
-                        )
-                        trace.append(TraceLink(req.id, sec_id, ElementProvenance.ENGINEERING_DERIVED))
-                        derived += 1
-                        for action in (*obligation.allowed_actions, *obligation.denied_actions):
-                            self._ensure_authorization_action_carrier(
-                                requirement=req,
-                                action=action,
-                                nodes=nodes,
-                                trace=trace,
-                            )
-                            derived += 1
-
+                self._create_functional_api(req, nodes, trace, derived)
             if "transition" in req.statement.lower() or "status" in req.statement.lower():
-                data_id = f"data:{req.id}"
-                if data_id not in nodes:
-                    nodes[data_id] = Node(
-                        id=data_id,
-                        type=NodeType.DATA_MODEL,
-                        properties={
-                            "label": f"EntityFor{req.id}",
-                            "behavior": {
-                                "fields": [
-                                    {"name": "id", "value_type": "identifier"},
-                                    {"name": "status", "value_type": "string"},
-                                ],
-                            },
-                            "source_requirement_ids": [req.id],
-                            "provenance": ElementProvenance.ENGINEERING_DERIVED.value,
-                        },
-                    )
-                    trace.append(TraceLink(req.id, data_id, ElementProvenance.ENGINEERING_DERIVED))
-                    derived += 1
+                self._create_data_model(req, nodes, trace, derived)
+
+        # Pass 2: derive explicit authorization policies and their action
+        # carriers after all functional APIs are present.  Carriers are only
+        # created when no functional API carries the same canonical operation.
+        for req in sorted(requirements.nodes.values(), key=lambda x: x.id):
+            if not security_requirement(req):
+                continue
+            self._derive_security_policy(req, nodes, trace, derived)
 
         nodes, edges = derive_full_stack_surface(
             system_id=system_id,

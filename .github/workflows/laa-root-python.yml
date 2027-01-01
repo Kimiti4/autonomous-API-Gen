@@ -14,10 +14,19 @@
 # [tool.ruff] section (no excludes), so the workspace-root exclude list never
 # applied to that target. Enforcement here is target-independent: the ruff
 # steps carry CLI --exclude 'generated' (verified: 0 generated-path diagnostics;
-# non-generated files still scanned) and bandit carries -x "*generated*"
-# (verified: generated files absent from results and metrics). Note: CLI
-# --exclude replaces the resolved config's user excludes; no other
-# exclusion-target trees exist inside LAA_SCOPE (verified by directory scan).
+# non-generated files still scanned). Run 04 correction (owner Run 03
+# assessment): bandit's first-attempt -x "*generated*" was too broad — bandit
+# excludes on fnmatch glob OR literal substring, so it matched ANY path
+# containing "generated" and wrongly excluded
+# tests/integration/test_generated_backend_behavior_builds.py (15 findings).
+# Corrected to the directory-segment pair -x '*/generated/*,*\generated\*'
+# (forward-slash arm for Linux CI; backslash arm for Windows-local runs;
+# bandit -x is a comma-separated glob list, verified against bandit 1.9.4
+# source). Fixture-verified: generated-dir files excluded; the test_generated_*
+# file and ordinary files included. Note: -x replaces bandit's default excludes
+# (no VCS dirs exist inside LAA_SCOPE); ruff CLI --exclude replaces the
+# resolved config's user excludes; no other exclusion-target trees exist inside
+# LAA_SCOPE (verified by directory scan).
 #
 # F-1 limitation (owner boundary, 2027-01-01): the custom semgrep rules under
 # .agents/semgrep/ are NOT present on the remote repository (untracked), so
@@ -87,7 +96,7 @@ jobs:
         run: |
           set +e
           # shellcheck disable=SC2086
-          bandit -r $LAA_SCOPE -x "*generated*" -f json -o laa-report/bandit-report.json 2> laa-report/bandit.stderr
+          bandit -r $LAA_SCOPE -x '*/generated/*,*\generated\*' -f json -o laa-report/bandit-report.json 2> laa-report/bandit.stderr
           echo "BANDIT_EXIT=$?" | tee laa-report/bandit.exit
 
       - name: pip-audit dependency vulnerability scan (report-only)
@@ -133,15 +142,19 @@ jobs:
           echo "- Tool versions (actual):"
           echo '```'
           python -m pip list --format=freeze 2>/dev/null | grep -Ei '^(ruff|bandit|pip-audit|uv)==' || true
+          pip-audit --version 2>/dev/null || echo "pip-audit --version unavailable"
           echo '```'
           echo "- Scan scope: $LAA_SCOPE"
           echo "- Mode: REPORT-ONLY (non-blocking, first wave, owner-directed 2027-01-01)"
           echo "- Semgrep: DEFERRED (F-1) — see laa-report/semgrep-deferred.txt"
           echo
-          echo "## Coverage"
+          echo "## Coverage (inventory, pre-exclusion; per-tool effective counts in 'Per-tool"
+          echo "effective coverage' below)"
           echo '```'
           # shellcheck disable=SC2086
-          echo "python files in scope: $(find $LAA_SCOPE -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null | wc -l)"
+          echo "python files in scope (inventory): $(find $LAA_SCOPE -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null | wc -l)"
+          # shellcheck disable=SC2086
+          echo "generated-tree .py files excluded by the scope correction: $(find $LAA_SCOPE -path '*/generated/*' -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null | wc -l)"
           echo '```'
           echo
           echo "## Exit codes"
@@ -180,20 +193,71 @@ jobs:
           PY
           echo '```'
           echo
-          echo "## Raw report hashes (SHA-256, canonical method: raw bytes)"
+          echo "## Per-tool effective coverage (computed from raw outputs)"
           echo '```'
-          sha256sum laa-report/* 2>/dev/null || true
+          python - <<'PY' || echo "COVERAGE_UNAVAILABLE"
+          import json, pathlib, re
+          p = pathlib.Path("laa-report")
+          try:
+              b = json.loads((p / "bandit-report.json").read_text() or "{}")
+              scanned = len([k for k in b.get("metrics", {}) if k != "_totals"])
+              print(f"bandit: scanned files (metric entries, post-exclusion): {scanned}")
+          except Exception as e:
+              print(f"bandit coverage unavailable: {e}")
+          try:
+              ruff = json.loads((p / "ruff-check.json").read_text() or "[]")
+              files = set()
+              for x in ruff:
+                  loc = x.get("location") or {}
+                  f = loc.get("filename") or loc.get("file_path") or x.get("filename")
+                  if f:
+                      files.add(f)
+              print(f"ruff check: files with findings: {len(files)} "
+                    "(ruff reports no scanned-file total; inventory count is in Coverage)")
+          except Exception as e:
+              print(f"ruff coverage unavailable: {e}")
+          try:
+              txt = (p / "ruff-format.txt").read_text(errors="replace")
+              m1 = re.search(r"(\d+) files would be reformatted", txt)
+              m2 = re.search(r"(\d+) files are already formatted", txt)
+              if m1 and m2:
+                  print(f"ruff format: would reformat {m1.group(1)}, already formatted "
+                        f"{m2.group(1)} "
+                        f"(effective scanned total: {int(m1.group(1)) + int(m2.group(1))})")
+              else:
+                  print("ruff format: summary line not found in output")
+          except Exception as e:
+              print(f"ruff format coverage unavailable: {e}")
+          PY
+          echo '```'
+          echo
+          echo "## Raw-output hashes (SHA-256, canonical method: raw bytes; excludes this report —"
+          echo "## the completed report's checksum is the detached SHA256SUMS.txt written after close)"
+          echo '```'
+          find laa-report -type f ! -name EVIDENCE_REPORT.md ! -name SHA256SUMS.txt -print0 2>/dev/null | xargs -0 sha256sum 2>/dev/null || true
           echo '```'
           echo
           echo "## Limitations"
           echo "- First wave is diagnostic: findings are NOT dispositions; nothing is suppressed"
           echo "  or rewritten. Tool failures (if any) are recorded above, not hidden."
           echo "- Semgrep custom-rule scanning is DEFERRED pending the F-1 disposition."
+          echo "- The completed report's checksum is the detached SHA256SUMS.txt written after this"
+          echo "  report closed; the in-report hash block covers raw outputs only (a report cannot"
+          echo "  validate its own SHA-256 while it is being generated)."
           echo "- No qualification, closure, or authorization is implied by any result here;"
           echo "  this report closes nothing and authorizes nothing."
           echo "- This scan covers the checked-out tree at the commit above; per the ratified"
           echo "  evidence-lineage rule it is not proof about any other revision."
           } > laa-report/EVIDENCE_REPORT.md
+
+      - name: Write detached checksum manifest (after report close)
+        if: always()
+        run: |
+          { find laa-report -type f ! -name SHA256SUMS.txt -print0 2>/dev/null \
+              | xargs -0 sha256sum 2>/dev/null; } > laa-report/SHA256SUMS.txt \
+            || echo "SHA256SUMS_WRITE_FAILED"
+          echo "--- detached SHA256SUMS.txt (first 5 lines) ---"
+          head -5 laa-report/SHA256SUMS.txt 2>/dev/null || true
 
       - name: Upload LAA evidence report
         uses: actions/upload-artifact@v7

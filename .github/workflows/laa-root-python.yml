@@ -1,0 +1,194 @@
+# ESAP-LAA-01 — Lightweight Automated Assurance: root-package Python scans.
+#
+# REPORT-ONLY (first wave, owner-directed 2027-01-01): findings are collected
+# and classified; NO check blocks CI. This workflow does not qualify anything,
+# close ERRPOL-GAP-06, progress Stage 2, designate a baseline, or authorize
+# implementation. Scan output is engineering evidence, not governance
+# acceptance (esap_laa_01_lightweight_automated_assurance_spec_01/SPEC.md).
+#
+# Scope (owner A3): root governance packages + tests ONLY. autonomous-api and
+# generated trees are excluded (already covered elsewhere / out of scope).
+#
+# F-1 limitation (owner boundary, 2027-01-01): the custom semgrep rules under
+# .agents/semgrep/ are NOT present on the remote repository (untracked), so
+# the semgrep extension is DEFERRED. The limitation is stated explicitly in
+# every report; it is not silently skipped, and no rules are referenced or
+# smuggled into this file. Committing .agents/semgrep/ is a separate source
+# change requiring separate authorization.
+
+name: LAA Root Python Assurance (report-only)
+
+on:
+  pull_request:
+    branches: [main, "remediation/w12-executable-effect-contract"]
+  push:
+    branches: ["remediation/w12-executable-effect-contract"]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1" # weekly full scan
+
+permissions:
+  contents: read
+
+env:
+  LAA_SCOPE: >-
+    compiler knowledge civilization evolution product_factory learning
+    constitutional_architecture certification tiannara tests
+  LAA_TOOLS: "ruff==0.17.8 bandit==1.9.4 pip-audit==2.10.1 uv==0.14.0"
+
+jobs:
+  laa-root-python:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install $LAA_TOOLS
+
+      - name: Prepare report directory
+        run: mkdir -p laa-report
+
+      - name: Ruff check (report-only)
+        continue-on-error: true
+        run: |
+          set +e
+          # shellcheck disable=SC2086
+          ruff check $LAA_SCOPE --output-format=json > laa-report/ruff-check.json 2> laa-report/ruff-check.stderr
+          echo "RUFF_CHECK_EXIT=$?" | tee laa-report/ruff-check.exit
+
+      - name: Ruff format check (report-only, never mutating)
+        continue-on-error: true
+        run: |
+          set +e
+          # shellcheck disable=SC2086
+          ruff format --check $LAA_SCOPE > laa-report/ruff-format.txt 2>&1
+          echo "RUFF_FORMAT_EXIT=$?" | tee laa-report/ruff-format.exit
+
+      - name: Bandit security scan (report-only)
+        continue-on-error: true
+        run: |
+          set +e
+          # shellcheck disable=SC2086
+          bandit -r $LAA_SCOPE -f json -o laa-report/bandit-report.json 2> laa-report/bandit.stderr
+          echo "BANDIT_EXIT=$?" | tee laa-report/bandit.exit
+
+      - name: pip-audit dependency vulnerability scan (report-only)
+        continue-on-error: true
+        run: |
+          set +e
+          uv export --no-emit-project --no-hashes -o laa-report/requirements-root.txt 2> laa-report/uv-export-root.stderr || echo "UV_EXPORT_ROOT_FAILED"
+          uv export --project autonomous-api --no-emit-project --no-hashes -o laa-report/requirements-autonomous-api.txt 2> laa-report/uv-export-api.stderr || echo "UV_EXPORT_API_FAILED"
+          if [ -s laa-report/requirements-root.txt ]; then
+            pip-audit -r laa-report/requirements-root.txt -f json -o laa-report/pip-audit-root.json 2> laa-report/pip-audit-root.stderr
+            echo "PIP_AUDIT_ROOT_EXIT=$?" | tee laa-report/pip-audit-root.exit
+          else
+            echo "PIP_AUDIT_ROOT_EXIT=SKIPPED (uv export produced no requirements)" | tee laa-report/pip-audit-root.exit
+          fi
+          if [ -s laa-report/requirements-autonomous-api.txt ]; then
+            pip-audit -r laa-report/requirements-autonomous-api.txt -f json -o laa-report/pip-audit-autonomous-api.json 2> laa-report/pip-audit-api.stderr
+            echo "PIP_AUDIT_API_EXIT=$?" | tee laa-report/pip-audit-api.exit
+          else
+            echo "PIP_AUDIT_API_EXIT=SKIPPED (uv export produced no requirements)" | tee laa-report/pip-audit-api.exit
+          fi
+
+      - name: Semgrep extension — DEFERRED (F-1 limitation stated explicitly)
+        run: |
+          {
+            echo "SEMGREP_STATUS=DEFERRED (F-1)"
+            echo "REASON: the custom semgrep rules under .agents/semgrep/ are not present on the"
+            echo "remote repository (untracked; finding F-1 in the LAA-01 spec). Per the owner"
+            echo "boundary of 2027-01-01 the semgrep extension is deferred until F-1 is separately"
+            echo "authorized and completed. No rules are referenced by this workflow; the"
+            echo "limitation is reported in every run, not silently skipped."
+          } | tee laa-report/semgrep-deferred.txt
+
+      - name: Build evidence report (evidence-lineage binding)
+        if: always()
+        run: |
+          {
+            echo "# ESAP-LAA-01 scan evidence report"
+            echo
+            echo "- Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- Commit: ${{ github.sha }}"
+            echo "- Ref: ${{ github.ref }} — event: ${{ github.event_name }}"
+            echo "- Tool versions (pinned): $LAA_TOOLS"
+            echo "- Tool versions (actual):"
+            echo '```'
+            python -m pip list --format=freeze 2>/dev/null | grep -Ei '^(ruff|bandit|pip-audit|uv)==' || true
+            echo '```'
+            echo "- Scan scope: $LAA_SCOPE"
+            echo "- Mode: REPORT-ONLY (non-blocking, first wave, owner-directed 2027-01-01)"
+            echo "- Semgrep: DEFERRED (F-1) — see laa-report/semgrep-deferred.txt"
+            echo
+            echo "## Coverage"
+            echo '```'
+            # shellcheck disable=SC2086
+            echo "python files in scope: $(find $LAA_SCOPE -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null | wc -l)"
+            echo '```'
+            echo
+            echo "## Exit codes"
+            echo '```'
+            cat laa-report/*.exit 2>/dev/null || echo "(no exit-code files — tool installation may have failed)"
+            echo '```'
+            echo
+            echo "## Finding counts"
+            echo '```'
+            python - <<'PY' || echo "SUMMARY_UNAVAILABLE"
+            import json, pathlib
+            p = pathlib.Path("laa-report")
+            try:
+                ruff = json.loads((p / "ruff-check.json").read_text() or "[]")
+                print(f"ruff findings: {len(ruff)}")
+            except Exception as e:
+                print(f"ruff summary unavailable: {e}")
+            try:
+                b = json.loads((p / "bandit-report.json").read_text() or "{}")
+                res = b.get("results", [])
+                sev = {}
+                for x in res:
+                    k = x.get("issue_severity", "?")
+                    sev[k] = sev.get(k, 0) + 1
+                print(f"bandit findings: {len(res)} by severity: {sev}")
+            except Exception as e:
+                print(f"bandit summary unavailable: {e}")
+            for name in ("pip-audit-root.json", "pip-audit-autonomous-api.json"):
+                try:
+                    a = json.loads((p / name).read_text() or "{}")
+                    deps = a.get("dependencies", [])
+                    vulns = sum(1 for d in deps if d.get("vulns"))
+                    print(f"{name}: packages={len(deps)} vulnerable={vulns}")
+                except Exception as e:
+                    print(f"{name} summary unavailable: {e}")
+            PY
+            echo '```'
+            echo
+            echo "## Raw report hashes (SHA-256, canonical method: raw bytes)"
+            echo '```'
+            sha256sum laa-report/* 2>/dev/null || true
+            echo '```'
+            echo
+            echo "## Limitations"
+            echo "- First wave is diagnostic: findings are NOT dispositions; nothing is suppressed"
+            echo "  or rewritten. Tool failures (if any) are recorded above, not hidden."
+            echo "- Semgrep custom-rule scanning is DEFERRED pending the F-1 disposition."
+            echo "- No qualification, closure, or authorization is implied by any result here;"
+            echo "  this report closes nothing and authorizes nothing."
+            echo "- This scan covers the checked-out tree at the commit above; per the ratified"
+            echo "  evidence-lineage rule it is not proof about any other revision."
+          } > laa-report/EVIDENCE_REPORT.md
+
+      - name: Upload LAA evidence report
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: laa-root-python-report-${{ github.sha }}
+          path: laa-report/
+          if-no-files-found: warn

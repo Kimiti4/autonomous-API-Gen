@@ -40,3 +40,23 @@ markers = [
 # Make root-level packages (compiler, knowledge, civilization, learning, ...)
 # importable when invoking the pytest entry point directly.
 pythonpath = ["."]
+
+[tool.ruff]
+# ESAP-LAA-01 first wave: minimal ruff configuration (report-only diagnostics;
+# authorized 2027-01-01 as part of the two-file A2 scope). Non-mutating checks
+# only: `ruff check` and `ruff format --check`. Scans are driven by
+# .github/workflows/laa-root-python.yml; nothing here qualifies or authorizes
+# anything (see esap_laa_01_lightweight_automated_assurance_spec_01/SPEC.md).
+target-version = "py311"
+line-length = 120
+exclude = [
+  "generated/",
+  "out/",
+  "experiments/",
+  "golden-projects/",
+  "tiannara-quarantine/",
+  ".venv/",
+  "node_modules/",
+  "autonomous-api/",
+  "tmp_*",
+]

@@ -8,6 +8,16 @@
 #
 # Scope (owner A3): root governance packages + tests ONLY. autonomous-api and
 # generated trees are excluded (already covered elsewhere / out of scope).
+# Run 03 scope fix (owner decision 2027-01-01): nested generated trees are now
+# excluded for real. Verified root cause of the Run 02 mismatch: ruff resolves
+# config PER TARGET — constitutional_architecture/pyproject.toml carries its own
+# [tool.ruff] section (no excludes), so the workspace-root exclude list never
+# applied to that target. Enforcement here is target-independent: the ruff
+# steps carry CLI --exclude 'generated' (verified: 0 generated-path diagnostics;
+# non-generated files still scanned) and bandit carries -x "*generated*"
+# (verified: generated files absent from results and metrics). Note: CLI
+# --exclude replaces the resolved config's user excludes; no other
+# exclusion-target trees exist inside LAA_SCOPE (verified by directory scan).
 #
 # F-1 limitation (owner boundary, 2027-01-01): the custom semgrep rules under
 # .agents/semgrep/ are NOT present on the remote repository (untracked), so
@@ -61,7 +71,7 @@ jobs:
         run: |
           set +e
           # shellcheck disable=SC2086
-          ruff check $LAA_SCOPE --output-format=json > laa-report/ruff-check.json 2> laa-report/ruff-check.stderr
+          ruff check --exclude 'generated' $LAA_SCOPE --output-format=json > laa-report/ruff-check.json 2> laa-report/ruff-check.stderr
           echo "RUFF_CHECK_EXIT=$?" | tee laa-report/ruff-check.exit
 
       - name: Ruff format check (report-only, never mutating)
@@ -69,7 +79,7 @@ jobs:
         run: |
           set +e
           # shellcheck disable=SC2086
-          ruff format --check $LAA_SCOPE > laa-report/ruff-format.txt 2>&1
+          ruff format --check --exclude 'generated' $LAA_SCOPE > laa-report/ruff-format.txt 2>&1
           echo "RUFF_FORMAT_EXIT=$?" | tee laa-report/ruff-format.exit
 
       - name: Bandit security scan (report-only)
@@ -77,7 +87,7 @@ jobs:
         run: |
           set +e
           # shellcheck disable=SC2086
-          bandit -r $LAA_SCOPE -f json -o laa-report/bandit-report.json 2> laa-report/bandit.stderr
+          bandit -r $LAA_SCOPE -x "*generated*" -f json -o laa-report/bandit-report.json 2> laa-report/bandit.stderr
           echo "BANDIT_EXIT=$?" | tee laa-report/bandit.exit
 
       - name: pip-audit dependency vulnerability scan (report-only)

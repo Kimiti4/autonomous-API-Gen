@@ -42,15 +42,28 @@ markers = [
 pythonpath = ["."]
 
 [tool.ruff]
-# ESAP-LAA-01 first wave: minimal ruff configuration (report-only diagnostics;
-# authorized 2027-01-01 as part of the two-file A2 scope). Non-mutating checks
-# only: `ruff check` and `ruff format --check`. Scans are driven by
+# ESAP-LAA-01: ruff configuration (report-only diagnostics; originally authorized
+# 2027-01-01 under the two-file A2 scope; `generated` exclude pattern corrected
+# 2027-01-01 under the Run 03 scope decision — see
+# esap_laa_01_run03_scope_fix_01). Non-mutating checks only: `ruff check` and
+# `ruff format --check`. Scans are driven by
 # .github/workflows/laa-root-python.yml; nothing here qualifies or authorizes
 # anything (see esap_laa_01_lightweight_automated_assurance_spec_01/SPEC.md).
 target-version = "py311"
 line-length = 120
 exclude = [
-  "generated/",
+  # Run 03 scope fix (2027-01-01): "generated/" -> "generated". Verified ruff
+  # 0.17.8 semantics: bare directory-name patterns match at ANY depth (incl.
+  # deep a/b/generated); slash forms are root-relative. Verified Run 02
+  # mismatch root cause: ruff resolves config PER TARGET —
+  # constitutional_architecture/pyproject.toml carries its own [tool.ruff]
+  # section (no excludes), so this root list never applied to that target.
+  # The LAA workflow therefore ALSO enforces exclusion target-independently via
+  # CLI --exclude 'generated' (see laa-root-python.yml). No other
+  # exclusion-target trees exist inside LAA_SCOPE (verified by directory scan).
+  # Known ruff edge case: exclusion does not apply when the excluded directory
+  # is itself an explicit scan target (irrelevant to LAA_SCOPE).
+  "generated",
   "out/",
   "experiments/",
   "golden-projects/",

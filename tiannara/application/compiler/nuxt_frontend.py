@@ -10,7 +10,7 @@ from tiannara.domain.models.capability_manifest import BundleCapability, Capabil
 from tiannara.domain.models.compilation import CompilationResult
 from tiannara.domain.models.genome import Genome
 from tiannara.domain.models.isr import IntermediateSoftwareRepresentation
-from tiannara.domain.models.system_model import SystemModel
+from tiannara.domain.models.system_model import RequirementsReference, SystemModel
 from .naming import slugify
 
 class NuxtFrontend:

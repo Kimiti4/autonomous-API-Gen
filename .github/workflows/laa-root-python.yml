@@ -114,75 +114,75 @@ jobs:
         if: always()
         run: |
           {
-            echo "# ESAP-LAA-01 scan evidence report"
-            echo
-            echo "- Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "- Commit: ${{ github.sha }}"
-            echo "- Ref: ${{ github.ref }} — event: ${{ github.event_name }}"
-            echo "- Tool versions (pinned): $LAA_TOOLS"
-            echo "- Tool versions (actual):"
-            echo '```'
-            python -m pip list --format=freeze 2>/dev/null | grep -Ei '^(ruff|bandit|pip-audit|uv)==' || true
-            echo '```'
-            echo "- Scan scope: $LAA_SCOPE"
-            echo "- Mode: REPORT-ONLY (non-blocking, first wave, owner-directed 2027-01-01)"
-            echo "- Semgrep: DEFERRED (F-1) — see laa-report/semgrep-deferred.txt"
-            echo
-            echo "## Coverage"
-            echo '```'
-            # shellcheck disable=SC2086
-            echo "python files in scope: $(find $LAA_SCOPE -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null | wc -l)"
-            echo '```'
-            echo
-            echo "## Exit codes"
-            echo '```'
-            cat laa-report/*.exit 2>/dev/null || echo "(no exit-code files — tool installation may have failed)"
-            echo '```'
-            echo
-            echo "## Finding counts"
-            echo '```'
-            python - <<'PY' || echo "SUMMARY_UNAVAILABLE"
-            import json, pathlib
-            p = pathlib.Path("laa-report")
-            try:
-                ruff = json.loads((p / "ruff-check.json").read_text() or "[]")
-                print(f"ruff findings: {len(ruff)}")
-            except Exception as e:
-                print(f"ruff summary unavailable: {e}")
-            try:
-                b = json.loads((p / "bandit-report.json").read_text() or "{}")
-                res = b.get("results", [])
-                sev = {}
-                for x in res:
-                    k = x.get("issue_severity", "?")
-                    sev[k] = sev.get(k, 0) + 1
-                print(f"bandit findings: {len(res)} by severity: {sev}")
-            except Exception as e:
-                print(f"bandit summary unavailable: {e}")
-            for name in ("pip-audit-root.json", "pip-audit-autonomous-api.json"):
-                try:
-                    a = json.loads((p / name).read_text() or "{}")
-                    deps = a.get("dependencies", [])
-                    vulns = sum(1 for d in deps if d.get("vulns"))
-                    print(f"{name}: packages={len(deps)} vulnerable={vulns}")
-                except Exception as e:
-                    print(f"{name} summary unavailable: {e}")
-            PY
-            echo '```'
-            echo
-            echo "## Raw report hashes (SHA-256, canonical method: raw bytes)"
-            echo '```'
-            sha256sum laa-report/* 2>/dev/null || true
-            echo '```'
-            echo
-            echo "## Limitations"
-            echo "- First wave is diagnostic: findings are NOT dispositions; nothing is suppressed"
-            echo "  or rewritten. Tool failures (if any) are recorded above, not hidden."
-            echo "- Semgrep custom-rule scanning is DEFERRED pending the F-1 disposition."
-            echo "- No qualification, closure, or authorization is implied by any result here;"
-            echo "  this report closes nothing and authorizes nothing."
-            echo "- This scan covers the checked-out tree at the commit above; per the ratified"
-            echo "  evidence-lineage rule it is not proof about any other revision."
+          echo "# ESAP-LAA-01 scan evidence report"
+          echo
+          echo "- Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "- Commit: ${{ github.sha }}"
+          echo "- Ref: ${{ github.ref }} — event: ${{ github.event_name }}"
+          echo "- Tool versions (pinned): $LAA_TOOLS"
+          echo "- Tool versions (actual):"
+          echo '```'
+          python -m pip list --format=freeze 2>/dev/null | grep -Ei '^(ruff|bandit|pip-audit|uv)==' || true
+          echo '```'
+          echo "- Scan scope: $LAA_SCOPE"
+          echo "- Mode: REPORT-ONLY (non-blocking, first wave, owner-directed 2027-01-01)"
+          echo "- Semgrep: DEFERRED (F-1) — see laa-report/semgrep-deferred.txt"
+          echo
+          echo "## Coverage"
+          echo '```'
+          # shellcheck disable=SC2086
+          echo "python files in scope: $(find $LAA_SCOPE -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null | wc -l)"
+          echo '```'
+          echo
+          echo "## Exit codes"
+          echo '```'
+          cat laa-report/*.exit 2>/dev/null || echo "(no exit-code files — tool installation may have failed)"
+          echo '```'
+          echo
+          echo "## Finding counts"
+          echo '```'
+          python - <<'PY' || echo "SUMMARY_UNAVAILABLE"
+          import json, pathlib
+          p = pathlib.Path("laa-report")
+          try:
+              ruff = json.loads((p / "ruff-check.json").read_text() or "[]")
+              print(f"ruff findings: {len(ruff)}")
+          except Exception as e:
+              print(f"ruff summary unavailable: {e}")
+          try:
+              b = json.loads((p / "bandit-report.json").read_text() or "{}")
+              res = b.get("results", [])
+              sev = {}
+              for x in res:
+                  k = x.get("issue_severity", "?")
+                  sev[k] = sev.get(k, 0) + 1
+              print(f"bandit findings: {len(res)} by severity: {sev}")
+          except Exception as e:
+              print(f"bandit summary unavailable: {e}")
+          for name in ("pip-audit-root.json", "pip-audit-autonomous-api.json"):
+              try:
+                  a = json.loads((p / name).read_text() or "{}")
+                  deps = a.get("dependencies", [])
+                  vulns = sum(1 for d in deps if d.get("vulns"))
+                  print(f"{name}: packages={len(deps)} vulnerable={vulns}")
+              except Exception as e:
+                  print(f"{name} summary unavailable: {e}")
+          PY
+          echo '```'
+          echo
+          echo "## Raw report hashes (SHA-256, canonical method: raw bytes)"
+          echo '```'
+          sha256sum laa-report/* 2>/dev/null || true
+          echo '```'
+          echo
+          echo "## Limitations"
+          echo "- First wave is diagnostic: findings are NOT dispositions; nothing is suppressed"
+          echo "  or rewritten. Tool failures (if any) are recorded above, not hidden."
+          echo "- Semgrep custom-rule scanning is DEFERRED pending the F-1 disposition."
+          echo "- No qualification, closure, or authorization is implied by any result here;"
+          echo "  this report closes nothing and authorizes nothing."
+          echo "- This scan covers the checked-out tree at the commit above; per the ratified"
+          echo "  evidence-lineage rule it is not proof about any other revision."
           } > laa-report/EVIDENCE_REPORT.md
 
       - name: Upload LAA evidence report

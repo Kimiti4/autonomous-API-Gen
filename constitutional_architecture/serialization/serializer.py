@@ -11,6 +11,7 @@ The serialization format is designed for:
 from __future__ import annotations
 
 import json
+from enum import Enum
 from typing import Dict, List, Optional, Any, Type
 from dataclasses import is_dataclass, fields
 
